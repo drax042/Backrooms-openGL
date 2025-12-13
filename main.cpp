@@ -5,26 +5,39 @@
 #include "room.h"
 #include "wall.h"
 
+// Textures
 GLuint wallTexture = 0;
 GLuint carpetTexture = 0;
 GLuint ceilingTexture = 0;
 GLuint poolTilesTexture = 0;
 GLuint concreteDarkTexture = 0;
 
+// Caméra
 float camX = 0.0f;
-float camY = 1.7f;
+float camY = 1.5f;
 float camZ = 5.0f;
 float camYaw = 0.0f;
 
+// Lumière principale animée (néons)
 float lightIntensity = 1.0f;
+
+// Flashlight
+bool flashlightOn = false;
+
+// Temps global pour les animations
+float globalTime = 0.0f;
 
 void idle()
 {
     static float t = 0.0f;
-    t += 0.003f;
-    lightIntensity = 0.9f + 0.1f * sinf(t);
-    if (((int)(t * 10)) % 200 == 0)
-        lightIntensity = 0.4f;
+    t += 0.01f;
+    globalTime = t;
+
+    // Néon plus sale / nerveux, mais jamais noir complet
+    lightIntensity = 0.8f + 0.2f * sinf(t * 1.7f);
+    if (((int)(t * 37)) % 160 == 0)
+        lightIntensity = 0.6f; // micro-chute ponctuelle
+
     glutPostRedisplay();
 }
 
@@ -37,12 +50,15 @@ GLuint loadTexture(const char *path)
         printf("Erreur chargement image : %s\n", path);
         return 0;
     }
+
     GLuint texId;
     glGenTextures(1, &texId);
     glBindTexture(GL_TEXTURE_2D, texId);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
     stbi_image_free(data);
     return texId;
 }
@@ -50,15 +66,17 @@ GLuint loadTexture(const char *path)
 void reshape(int w, int h)
 {
     glViewport(0, 0, w, h);
+
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     gluPerspective(60.0, (float)w / (float)h, 0.1, 100.0);
+
     glMatrixMode(GL_MODELVIEW);
 }
 
 void keyboard(unsigned char key, int, int)
 {
-    const float speed = 0.70f;
+    const float speed = 0.40f;
     const float rotSpeed = 0.05f;
 
     switch (key)
@@ -87,9 +105,17 @@ void keyboard(unsigned char key, int, int)
         camYaw += rotSpeed;
         break;
 
+    // Flashlight
+    case 'f':
+    case 'F':
+        flashlightOn = !flashlightOn;
+        break;
+
+    // ESC
     case 27:
         exit(0);
     }
+
     glutPostRedisplay();
 }
 
@@ -108,7 +134,39 @@ void special(int key, int, int)
     default:
         break;
     }
+
     glutPostRedisplay();
+}
+
+// Objet lumineux effrayant au loin
+void drawDistantGlowingObject()
+{
+    float baseRadius = 6.0f;
+    float pulse = 1.0f + 0.25f * sinf(globalTime * 0.8f);
+    float radius = baseRadius * pulse;
+
+    glPushMatrix();
+
+    // Plus proche pour mieux percer le fog
+    glTranslatef(0.0f, 6.0f, -350.0f);
+
+    glDisable(GL_TEXTURE_2D);
+
+    // Couleur quasi blanche tirant vers le vert
+    glColor3f(0.9f, 1.0f, 0.9f);
+
+    // Émission beaucoup plus forte
+    GLfloat emissive[] = {1.7f, 2.5f, 1.8f, 1.6f};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, emissive);
+
+    glutSolidSphere(radius, 32, 32);
+
+    GLfloat noEmissive[] = {0.0f, 0.0f, 0.0f, 1.0f};
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, noEmissive);
+
+    glEnable(GL_TEXTURE_2D);
+
+    glPopMatrix();
 }
 
 void display()
@@ -118,23 +176,55 @@ void display()
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
-    GLfloat baseCol[] = {1.0f, 0.95f, 0.7f, 1.0f};
+    // Couleur de base du néon : blanc-jaune légèrement verdâtre
+    GLfloat baseCol[] = {0.9f, 0.95f, 0.8f, 1.0f};
     GLfloat scaled[4];
     for (int i = 0; i < 3; ++i)
         scaled[i] = baseCol[i] * lightIntensity;
     scaled[3] = 1.0f;
+
     glLightfv(GL_LIGHT0, GL_DIFFUSE, scaled);
     glLightfv(GL_LIGHT0, GL_SPECULAR, scaled);
 
+    // Caméra
     float dirX = sinf(camYaw);
     float dirZ = -cosf(camYaw);
+
     gluLookAt(
         camX, camY, camZ,
         camX + dirX, camY, camZ + dirZ,
         0.0f, 1.0f, 0.0f);
 
-    // --- RoomParams ---
+    // Flashlight (LIGHT1) attachée à la caméra
+    if (flashlightOn)
+    {
+        GLfloat spotPos[] = {camX, camY, camZ, 1.0f};
+        GLfloat spotDir[] = {dirX, 0.0f, dirZ};
 
+        // Faisceau chaud, plus dramatique
+        GLfloat spotDiffuse[] = {1.0f, 1.0f, 1.0f, 1.0f};
+        GLfloat spotSpecular[] = {1.0f, 1.0f, 1.0f, 1.0f};
+
+        glLightfv(GL_LIGHT1, GL_POSITION, spotPos);
+        glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, spotDir);
+        glLightfv(GL_LIGHT1, GL_DIFFUSE, spotDiffuse);
+        glLightfv(GL_LIGHT1, GL_SPECULAR, spotSpecular);
+
+        glLightf(GL_LIGHT1, GL_SPOT_CUTOFF, 18.0f); // cône serré
+        glLightf(GL_LIGHT1, GL_SPOT_EXPONENT, 20.0f);
+
+        glLightf(GL_LIGHT1, GL_CONSTANT_ATTENUATION, 1.0f);
+        glLightf(GL_LIGHT1, GL_LINEAR_ATTENUATION, 0.08f);
+        glLightf(GL_LIGHT1, GL_QUADRATIC_ATTENUATION, 0.02f);
+
+        glEnable(GL_LIGHT1);
+    }
+    else
+    {
+        glDisable(GL_LIGHT1);
+    }
+
+    // --- RoomParams ---
     RoomParams rSpawn{
         5.0f, 10.0f, 3.0f, 0.3f,
         WALL_SOLID, WALL_SOLID,
@@ -181,21 +271,19 @@ void display()
 
     RoomParams rWideHub{
         8.0f, 10.0f, 3.2f, 0.3f,
-        WALL_DOOR, WALL_DOOR, WALL_NONE, WALL_DOOR};
+        WALL_DOOR, WALL_DOOR,
+        WALL_NONE, WALL_DOOR};
 
-    // Couloir sombre vers le parking
     RoomParams rTunnelToParking{
         4.0f, 18.0f, 3.0f, 0.3f,
         WALL_SOLID, WALL_SOLID,
         WALL_DOOR, WALL_NONE};
 
-    // Grande salle parking
     RoomParams rParkingHall{
         20.0f, 40.0f, 4.0f, 0.3f,
         WALL_SOLID, WALL_SOLID,
         WALL_NONE, WALL_DOOR};
 
-    // Poolroom 2 + petite poolroom à droite (déclarées ici pour être réutilisées)
     RoomParams rPoolRoom2{
         20.0f, 28.0f, 5.0f, 0.3f,
         WALL_SOLID, WALL_DOOR,
@@ -208,27 +296,31 @@ void display()
 
     // --- Placement des rooms ---
 
-    // Spawn
+    // Spawn + piliers
     glPushMatrix();
     glTranslatef(0.0f, 0.0f, 0.0f);
     drawRoomParam(rSpawn);
+    drawBackroomsPillars(rSpawn.halfWidth, rSpawn.halfDepth, rSpawn.height);
     glPopMatrix();
 
-    // Couloir front
+    // Couloir front + piliers
     glPushMatrix();
     glTranslatef(0.0f, 0.0f, -20.0f);
     drawRoomParam(rFront);
+    drawBackroomsPillars(rFront.halfWidth, rFront.halfDepth, rFront.height);
     glPopMatrix();
 
     // Grande poolroom à gauche du couloir front
     glPushMatrix();
     glTranslatef(-25.001f, 0.0f, -40.0f);
+    {
+        GLuint oldWallTex = wallTexture;
+        wallTexture = poolTilesTexture;
+        drawRoomParam(rPoolRoom);
+        wallTexture = oldWallTex;
 
-    GLuint oldWallTex = wallTexture;
-    wallTexture = poolTilesTexture;
-    drawRoomParam(rPoolRoom);
-    wallTexture = oldWallTex;
-
+        drawCreepyObjectsInPoolRoom();
+    }
     glPopMatrix();
 
     // Petite branche à droite de rFront
@@ -243,7 +335,7 @@ void display()
     drawRoomParam(rFront2);
     glPopMatrix();
 
-    // Grande salle labyrinthe
+    // Grande salle labyrinthe + murs internes
     glPushMatrix();
     glTranslatef(0.0f, 0.0f, -68.0f);
     drawRoomParam(rBigMazeHall);
@@ -258,7 +350,6 @@ void display()
     drawWall(-6.0f, -14.0f, -6.0f, -4.0f, mazeWallH, mazeT);
 
     drawWall(-10.0f, -4.0f, 4.0f, -4.0f, mazeWallH, mazeT);
-
     drawWall(-8.0f, -2.0f, -2.0f, -2.0f, mazeWallH, mazeT);
 
     drawWall(4.0f, -8.0f, 4.0f, 4.0f, mazeWallH, mazeT);
@@ -290,60 +381,61 @@ void display()
     drawRoomParam(rWideHub);
     glPopMatrix();
 
-    // Grande poolroom 2 dans l’axe
+    // Grande poolroom 2 dans l’axe + petite à droite
     glPushMatrix();
     glTranslatef(0.0f, 0.0f, -170.0f);
+    {
+        GLuint oldWallTex2 = wallTexture;
+        wallTexture = poolTilesTexture;
+        drawRoomParam(rPoolRoom2);
+        wallTexture = oldWallTex2;
+    }
 
-    GLuint oldWallTex2 = wallTexture;
-    wallTexture = poolTilesTexture;
-    drawRoomParam(rPoolRoom2);
-    wallTexture = oldWallTex2;
-
-    // Petite poolroom à droite
     glPushMatrix();
     glTranslatef(30.0f, 0.0f, -170.0f);
-
-    GLuint oldWallTex3 = wallTexture;
-    wallTexture = poolTilesTexture;
-    drawRoomParam(rSmallPoolRoom);
-    wallTexture = oldWallTex3;
-
-    glPopMatrix(); // small pool
-    glPopMatrix(); // poolRoom2
-
-    // --- CHAÎNE PISCINE → TUNNEL → PARKING ---
-
-    // Tunnel sombre (sol + murs béton)
-    glPushMatrix();
-    glTranslatef(0.0f, 0.0f, -216.0f); // calculé depuis rPoolRoom2
-
-    GLuint oldWallTexTunnel = wallTexture;
-    GLuint oldCarpetTexTunnel = carpetTexture;
-    wallTexture = concreteDarkTexture;
-    carpetTexture = concreteDarkTexture;
-
-    drawRoomParam(rTunnelToParking);
-
-    wallTexture = oldWallTexTunnel;
-    carpetTexture = oldCarpetTexTunnel;
-
+    {
+        GLuint oldWallTex3 = wallTexture;
+        wallTexture = poolTilesTexture;
+        drawRoomParam(rSmallPoolRoom);
+        wallTexture = oldWallTex3;
+    }
+    glPopMatrix();
     glPopMatrix();
 
-    // Grande salle parking (sol + murs béton)
+    // Tunnel sombre (béton)
     glPushMatrix();
-    glTranslatef(0.0f, 0.0f, -274.0f); // calculé depuis le tunnel
+    glTranslatef(0.0f, 0.0f, -216.0f);
+    {
+        GLuint oldWallTexTunnel = wallTexture;
+        GLuint oldCarpetTexTunnel = carpetTexture;
+        wallTexture = concreteDarkTexture;
+        carpetTexture = concreteDarkTexture;
 
-    GLuint oldWallTexParking = wallTexture;
-    GLuint oldCarpetTexParking = carpetTexture;
-    wallTexture = concreteDarkTexture;
-    carpetTexture = concreteDarkTexture;
+        drawRoomParam(rTunnelToParking);
 
-    drawRoomParam(rParkingHall);
-
-    wallTexture = oldWallTexParking;
-    carpetTexture = oldCarpetTexParking;
-
+        wallTexture = oldWallTexTunnel;
+        carpetTexture = oldCarpetTexTunnel;
+    }
     glPopMatrix();
+
+    // Grande salle parking (béton)
+    glPushMatrix();
+    glTranslatef(0.0f, 0.0f, -274.0f);
+    {
+        GLuint oldWallTexParking = wallTexture;
+        GLuint oldCarpetTexParking = carpetTexture;
+        wallTexture = concreteDarkTexture;
+        carpetTexture = concreteDarkTexture;
+
+        drawRoomParam(rParkingHall);
+
+        wallTexture = oldWallTexParking;
+        carpetTexture = oldCarpetTexParking;
+    }
+    glPopMatrix();
+
+    // Objet lumineux effrayant au loin
+    drawDistantGlowingObject();
 
     glutSwapBuffers();
 }
@@ -353,16 +445,23 @@ int main(int argc, char **argv)
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA | GLUT_DEPTH);
     glutInitWindowSize(800, 600);
-    glutCreateWindow("Backrooms - Test");
+    glutCreateWindow("Backrooms - Kane-style");
 
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_LIGHTING);
     glEnable(GL_LIGHT0);
     glEnable(GL_COLOR_MATERIAL);
 
+    // Préparer LIGHT1 (flashlight), éteinte au départ
+    glEnable(GL_LIGHT1);
+    glDisable(GL_LIGHT1);
+
+    // Position de la lumière principale (néon générique)
     GLfloat lightPos[] = {0.0f, 2.8f, 0.0f, 1.0f};
-    GLfloat globalAmbient[] = {0.1f, 0.1f, 0.1f, 1.0f};
     glLightfv(GL_LIGHT0, GL_POSITION, lightPos);
+
+    // Ambient global plus sombre / contrasté
+    GLfloat globalAmbient[] = {0.14f, 0.14f, 0.14f, 1.0f};
     glLightModelfv(GL_LIGHT_MODEL_AMBIENT, globalAmbient);
 
     glEnable(GL_TEXTURE_2D);
@@ -372,19 +471,21 @@ int main(int argc, char **argv)
     poolTilesTexture = loadTexture("textures/pool_tiles_color.png");
     concreteDarkTexture = loadTexture("textures/concrete_floor_worn_001_disp_4k.png");
 
+    // Fog plus oppressant, style backrooms
     glEnable(GL_FOG);
-    GLfloat fogColor[] = {0.15f, 0.14f, 0.12f, 1.0f};
+    GLfloat fogColor[] = {0.08f, 0.07f, 0.07f, 1.0f};
     glFogfv(GL_FOG_COLOR, fogColor);
-    glClearColor(0.15f, 0.14f, 0.12f, 1.0f);
+    glClearColor(0.08f, 0.07f, 0.07f, 1.0f);
     glFogi(GL_FOG_MODE, GL_LINEAR);
     glFogf(GL_FOG_START, 10.0f);
-    glFogf(GL_FOG_END, 35.0f);
+    glFogf(GL_FOG_END, 40.0f);
 
     glutDisplayFunc(display);
     glutReshapeFunc(reshape);
     glutKeyboardFunc(keyboard);
     glutSpecialFunc(special);
     glutIdleFunc(idle);
+
     glutMainLoop();
     return 0;
 }

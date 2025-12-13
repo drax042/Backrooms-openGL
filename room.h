@@ -33,5 +33,7 @@ struct RoomParams
 };
 
 void drawRoomParam(const RoomParams &p);
+void drawCreepyObjectsInPoolRoom();
+void drawBackroomsPillars(float roomHalfWidth, float roomHalfDepth, float roomHeight);
 
 #endif
